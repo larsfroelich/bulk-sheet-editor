@@ -230,12 +230,18 @@ fn read_sheet_cells(path: &PathBuf, sheet: &str) -> Result<HashMap<String, Strin
         .worksheet_range(sheet)
         .map_err(|err| err.to_string())?;
 
+    let (start_row, start_col) = range.start().unwrap_or((0, 0));
+
     let mut values = HashMap::new();
     for (row, col, value) in range.cells() {
         if value.is_empty() {
             continue;
         }
-        let label = format!("{}{}", column_label_from_index(col as u32), row + 1);
+        let label = format!(
+            "{}{}",
+            column_label_from_index(start_col + col as u32),
+            start_row + row as u32 + 1
+        );
         values.insert(label, stringify_data(value));
     }
     Ok(values)

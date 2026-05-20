@@ -280,7 +280,7 @@ fn update_sheet_xml(
                     continue;
                 }
 
-                if event.name().as_ref() == b"c"
+                if event.local_name().as_ref() == b"c"
                     && let Some(cell_ref) = attribute_value(&event, b"r")
                     && let Some(value) = replacements.get(&cell_ref)
                 {
@@ -299,7 +299,7 @@ fn update_sheet_xml(
                     continue;
                 }
 
-                if event.name().as_ref() == b"c"
+                if event.local_name().as_ref() == b"c"
                     && let Some(cell_ref) = attribute_value(&event, b"r")
                     && let Some(value) = replacements.get(&cell_ref)
                 {
@@ -314,7 +314,7 @@ fn update_sheet_xml(
             }
             Event::End(event) => {
                 if skip_depth > 0 {
-                    if skip_depth == 1 && event.name().as_ref() == b"c" {
+                    if skip_depth == 1 && event.local_name().as_ref() == b"c" {
                         skip_depth = 0;
                     } else if skip_depth > 1 {
                         skip_depth -= 1;
@@ -387,20 +387,45 @@ fn write_replaced_cell(
     value: &str,
     attrs: &[(String, String)],
 ) -> Result<(), String> {
-    let mut cell = format!("<c r=\"{}\"", reference);
+    let mut cell = BytesStart::new("c");
+    cell.push_attribute(("r", reference));
+    cell.push_attribute(("t", "inlineStr"));
+
     for (name, attr_value) in attrs {
-        if name == "r" || name == "t" {
-            continue;
+        if name != "r" && name != "t" {
+            cell.push_attribute((name.as_str(), attr_value.as_str()));
         }
-        cell.push_str(&format!(" {}=\"{}\"", name, attr_value));
     }
-    cell.push_str(" t=\"inlineStr\"><is><t>");
-    cell.push_str(&xml_escape(value));
-    cell.push_str("</t></is></c>");
+
     writer
-        .get_mut()
-        .write_all(cell.as_bytes())
-        .map_err(|err| err.to_string())
+        .write_event(Event::Start(cell))
+        .map_err(|err| err.to_string())?;
+
+    writer
+        .write_event(Event::Start(BytesStart::new("is")))
+        .map_err(|err| err.to_string())?;
+
+    writer
+        .write_event(Event::Start(BytesStart::new("t")))
+        .map_err(|err| err.to_string())?;
+
+    writer
+        .write_event(Event::Text(quick_xml::events::BytesText::new(value)))
+        .map_err(|err| err.to_string())?;
+
+    writer
+        .write_event(Event::End(quick_xml::events::BytesEnd::new("t")))
+        .map_err(|err| err.to_string())?;
+
+    writer
+        .write_event(Event::End(quick_xml::events::BytesEnd::new("is")))
+        .map_err(|err| err.to_string())?;
+
+    writer
+        .write_event(Event::End(quick_xml::events::BytesEnd::new("c")))
+        .map_err(|err| err.to_string())?;
+
+    Ok(())
 }
 
 fn attribute_value(event: &BytesStart, key: &[u8]) -> Option<String> {
@@ -478,7 +503,7 @@ fn build_content_types(original: &str, sheets: &[WorksheetExport]) -> Result<Vec
         {
             Event::Eof => break,
             Event::Empty(event) => {
-                if event.name().as_ref() == b"Override"
+                if event.local_name().as_ref() == b"Override"
                     && let Some(part_name) = attribute_value(&event, b"PartName")
                     && part_name.contains("/xl/worksheets/")
                 {
@@ -490,7 +515,7 @@ fn build_content_types(original: &str, sheets: &[WorksheetExport]) -> Result<Vec
                     .map_err(|err| err.to_string())?;
             }
             Event::End(event) => {
-                if event.name().as_ref() == b"Types" {
+                if event.local_name().as_ref() == b"Types" {
                     for sheet in sheets {
                         let override_line = format!(
                             "\n    <Override PartName=\"/xl/{}\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>",
@@ -548,6 +573,8 @@ fn should_skip_entry(name: &str) -> bool {
         || name == "xl/workbook.xml"
         || name == "xl/_rels/workbook.xml.rels"
         || name.starts_with("xl/worksheets/")
+        || name.contains("__MACOSX")
+        || name.split('/').any(|s| s.starts_with("._"))
 }
 
 fn sheet_relationship_path(target: &str) -> Option<String> {
@@ -652,7 +679,7 @@ fn parse_sheet_mapping(workbook_xml: &str, sheet_name: &str) -> Result<String, S
         {
             Event::Eof => break,
             Event::Empty(event) => {
-                if event.name().as_ref() == b"sheet" {
+                if event.local_name().as_ref() == b"sheet" {
                     let mut name = None;
                     let mut rel_id = None;
                     for attr in event.attributes().with_checks(false) {
@@ -699,7 +726,7 @@ fn parse_workbook_relationships(
         {
             Event::Eof => break,
             Event::Empty(event) => {
-                if event.name().as_ref() == b"Relationship" {
+                if event.local_name().as_ref() == b"Relationship" {
                     let mut id = None;
                     let mut target = None;
                     let mut kind = None;
